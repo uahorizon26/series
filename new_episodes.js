@@ -6,9 +6,9 @@ var CK='ne_cache2',TTL=30*60*1000,MAXS=40,GRACE_DAYS=7;
 var BTN=null,LIST=[],ALL=[],NPREV=0,NANN=false,BUSY=false,WAIT=[],TOASTT=null;
 
 var TR={
-  uk:{title:'Нові серії',one:'НОВА СЕРІЯ',many:'НОВІ СЕРІЇ',cont:'ПРОДОВЖИТИ ПЕРЕГЛЯД',t1:'Вийшла нова серія: ',tn:'Вийшли нові серії у серіалах: ',none:'Нових серій немає',nohist:'В історії ще немає серіалів',check:'Перевіряю серіали…'},
-  ru:{title:'Новые серии',one:'НОВАЯ СЕРИЯ',many:'НОВЫЕ СЕРИИ',cont:'ПРОДОЛЖИТЬ ПРОСМОТР',t1:'Вышла новая серия: ',tn:'Вышли новые серии в сериалах: ',none:'Новых серий нет',nohist:'В истории пока нет сериалов',check:'Проверяю сериалы…'},
-  en:{title:'New episodes',one:'NEW EPISODE',many:'NEW EPISODES',cont:'CONTINUE WATCHING',t1:'New episode: ',tn:'New episodes in series: ',none:'No new episodes',nohist:'No series in history yet',check:'Checking series…'}
+  uk:{title:'Нові серії',one:'НОВА СЕРІЯ',many:'НОВІ СЕРІЇ',cont:'ПРОДОВЖИТИ ПЕРЕГЛЯД',fin:'ОСТАННЯ СЕРІЯ СЕЗОНУ',t1:'Вийшла нова серія: ',tn:'Вийшли нові серії у серіалах: ',none:'Нових серій немає',nohist:'В історії ще немає серіалів',check:'Перевіряю серіали…'},
+  ru:{title:'Новые серии',one:'НОВАЯ СЕРИЯ',many:'НОВЫЕ СЕРИИ',cont:'ПРОДОЛЖИТЬ ПРОСМОТР',fin:'ПОСЛЕДНЯЯ СЕРИЯ СЕЗОНА',t1:'Вышла новая серия: ',tn:'Вышли новые серии в сериалах: ',none:'Новых серий нет',nohist:'В истории пока нет сериалов',check:'Проверяю сериалы…'},
+  en:{title:'New episodes',one:'NEW EPISODE',many:'NEW EPISODES',cont:'CONTINUE WATCHING',fin:'SEASON FINALE',t1:'New episode: ',tn:'New episodes in series: ',none:'No new episodes',nohist:'No series in history yet',check:'Checking series…'}
 };
 function lang(){var l='uk';try{l=Lampa.Storage.get('language','uk')||'uk'}catch(e){}return TR[l]?l:(l==='be'?'ru':'en')}
 function T(k){return TR[lang()][k]}
@@ -46,18 +46,18 @@ function fetchInfo(card,cb){
 }
 
 /* ---------- чи серіал «живий» (виходять / щойно вийшли серії) ---------- */
-function isLive(info){
+function isLive(info,n){
   var L=info.last,N=info.nx;
-  /* у календарі є наступна серія цього ж сезону — сезон іде */
+  /* у календарі є наступна серія цього ж сезону — сезон іде, це «нова серія» */
   if(N&&N.s===L.s)return true;
-  if(!L.d)return false;
+  /* сезон уже весь вийшов. Єдиний виняток — ти йшов(ла) в ногу з виходом
+     і лишилась рівно одна непереглянута серія (фінал, що вийшов щойно) */
+  if(n!==1||!L.d)return false;
   var days=(Date.now()-new Date(L.d).getTime())/864e5;
-  /* сезон/серіал завершився давно — це просто «продовжити перегляд» */
   if(days>GRACE_DAYS)return false;
-  /* увесь сезон вийшов одним днем (бінж) — теж «продовжити» */
+  /* увесь сезон вийшов одним днем (бінж) — це «продовжити» */
   if(L.e>1&&info.sa&&info.sa===L.d)return false;
-  /* щойно вийшов фінал тижневого сезону — ще лишаємо як нову серію */
-  return true;
+  return 2;
 }
 
 /* ---------- чи дивилась ця серія (як у самій Lampa: хеш + Timeline) ---------- */
@@ -71,6 +71,7 @@ function seen(titles,s,e){
 }
 /* є непереглянуті серії після останньої, яку ти починав(ла) дивитись */
 function calc(card,info){
+  var lv;
   var titles=[],S=info.seasons.slice().sort(function(a,b){return a.n-b.n}),L=info.last,ws=0,we=0,i,e,n=0,next;
   [card.original_title,card.original_name,card.name,card.title].forEach(function(t){if(t&&titles.indexOf(t)<0)titles.push(t)});
   for(i=S.length-1;i>=0&&!ws;i--){
@@ -89,7 +90,8 @@ function calc(card,info){
   var cs=0;S.forEach(function(s){if(s.n===ws)cs=s.c});
   if(ws===L.s||we<cs)next={s:ws,e:we+1};
   else{next={s:L.s,e:1};for(i=0;i<S.length;i++)if(S[i].n>ws){next={s:S[i].n,e:1};break}}
-  return{n:n,next:next,last:L,live:isLive(info)};
+  lv=isLive(info,n);
+  return{n:n,next:next,last:L,live:!!lv,fin:lv===2};
 }
 
 /* ALL — усе для сторінки (спочатку нові, потім «продовжити»);
@@ -173,7 +175,7 @@ function Page(object){
       var card=new Lampa.Card(it.card,{card_category:true});card.create();
       var el=card.render(),v=el.find('.card__view');
       if(it.r.live){
-        v.append('<div class="ne-badge">'+(it.r.n===1?T('one'):T('many'))+'</div>');
+        v.append('<div class="ne-badge'+(it.r.fin?' fin':'')+'">'+(it.r.fin?T('fin'):(it.r.n===1?T('one'):T('many')))+'</div>');
         v.append('<div class="ne-ep">S'+it.r.next.s+' E'+it.r.next.e+(it.r.n>1?' +'+(it.r.n-1):'')+'</div>');
       }else{
         v.append('<div class="ne-badge cont">'+T('cont')+'</div>');
@@ -218,6 +220,7 @@ var CSS=''
 +'.ne-count{display:none;position:absolute;right:-.2em;top:-.2em;min-width:1.5em;height:1.5em;padding:0 .35em;box-sizing:border-box;border-radius:.75em;background:#ff3d5a;color:#fff;font-size:.8em;font-weight:800;line-height:1.5em;text-align:center;box-shadow:0 0 .8em rgba(255,61,90,.7)}'
 +'.ne-toast{display:none;position:fixed;z-index:99999;white-space:nowrap;padding:.6em 1.1em;border-radius:.7em;background:#ff3d5a;color:#fff;font-size:1.35em;font-weight:800;box-shadow:0 0 1.6em rgba(255,61,90,.85),0 0 0 .1em rgba(255,255,255,.35)}'
 +'.ne-badge{position:absolute;right:.4em;top:.4em;z-index:3;padding:.2em .6em;border-radius:.35em;background:#ff3d5a;color:#fff;font-size:1em;font-weight:800;letter-spacing:.03em;box-shadow:0 0 1em rgba(255,61,90,.6)}'
++'.ne-badge.fin{left:.4em;right:.4em;text-align:center;font-size:.8em;line-height:1.2}'
 +'.ne-badge.cont{left:.4em;right:.4em;text-align:center;font-size:.8em;line-height:1.2;background:rgba(40,110,220,.92);box-shadow:0 0 1em rgba(40,110,220,.5)}'
 +'.ne-ep{position:absolute;left:.4em;bottom:.4em;z-index:3;padding:.15em .55em;border-radius:.35em;background:rgba(0,0,0,.7);color:#fff;font-size:1em;font-weight:700}'
 +'.ne-empty{padding:1.2em 1.5em;font-size:1.5em;opacity:.7}';
