@@ -2,13 +2,13 @@
 'use strict';
 if(window.__ne_plugin)return;window.__ne_plugin=true;
 
-var CK='ne_cache',TTL=30*60*1000,MAXS=40;
-var BTN=null,LIST=[],NPREV=0,NANN=false,BUSY=false,WAIT=[],TOASTT=null;
+var CK='ne_cache2',TTL=30*60*1000,MAXS=40,GRACE_DAYS=7;
+var BTN=null,LIST=[],ALL=[],NPREV=0,NANN=false,BUSY=false,WAIT=[],TOASTT=null;
 
 var TR={
-  uk:{title:'Нові серії',one:'НОВА СЕРІЯ',many:'НОВІ СЕРІЇ',t1:'Вийшла нова серія: ',tn:'Вийшли нові серії у серіалах: ',none:'Нових серій немає',nohist:'В історії ще немає серіалів',check:'Перевіряю серіали…'},
-  ru:{title:'Новые серии',one:'НОВАЯ СЕРИЯ',many:'НОВЫЕ СЕРИИ',t1:'Вышла новая серия: ',tn:'Вышли новые серии в сериалах: ',none:'Новых серий нет',nohist:'В истории пока нет сериалов',check:'Проверяю сериалы…'},
-  en:{title:'New episodes',one:'NEW EPISODE',many:'NEW EPISODES',t1:'New episode: ',tn:'New episodes in series: ',none:'No new episodes',nohist:'No series in history yet',check:'Checking series…'}
+  uk:{title:'Нові серії',one:'НОВА СЕРІЯ',many:'НОВІ СЕРІЇ',cont:'ПРОДОВЖИТИ ПЕРЕГЛЯД',t1:'Вийшла нова серія: ',tn:'Вийшли нові серії у серіалах: ',none:'Нових серій немає',nohist:'В історії ще немає серіалів',check:'Перевіряю серіали…'},
+  ru:{title:'Новые серии',one:'НОВАЯ СЕРИЯ',many:'НОВЫЕ СЕРИИ',cont:'ПРОДОЛЖИТЬ ПРОСМОТР',t1:'Вышла новая серия: ',tn:'Вышли новые серии в сериалах: ',none:'Новых серий нет',nohist:'В истории пока нет сериалов',check:'Проверяю сериалы…'},
+  en:{title:'New episodes',one:'NEW EPISODE',many:'NEW EPISODES',cont:'CONTINUE WATCHING',t1:'New episode: ',tn:'New episodes in series: ',none:'No new episodes',nohist:'No series in history yet',check:'Checking series…'}
 };
 function lang(){var l='uk';try{l=Lampa.Storage.get('language','uk')||'uk'}catch(e){}return TR[l]?l:(l==='be'?'ru':'en')}
 function T(k){return TR[lang()][k]}
@@ -21,17 +21,43 @@ function saveCache(c){try{localStorage.setItem(CK,JSON.stringify(c))}catch(e){}}
 function isTV(c){return !!(c&&c.id&&(c.name||c.original_name||c.first_air_date||c.number_of_seasons))}
 function histTV(){var h=[];try{h=Lampa.Favorite.get({type:'history'})||[]}catch(e){}return h.filter(isTV).slice(0,MAXS)}
 
-/* ---------- запит до TMDB: останні вийшлі серії та кількість серій у сезонах ---------- */
+/* ---------- запит до TMDB ---------- */
 function fetchInfo(card,cb){
   var url;
   try{url=Lampa.TMDB.api('tv/'+card.id+'?api_key='+Lampa.TMDB.key()+'&language='+(lang()==='uk'?'uk':lang()))}catch(e){return cb(null)}
   function ok(j){
     if(!j||!j.last_episode_to_air)return cb(null);
-    var S=(j.seasons||[]).filter(function(s){return s.season_number>0}).map(function(s){return{n:s.season_number,c:s.episode_count||0}});
-    cb({ts:Date.now(),last:{s:j.last_episode_to_air.season_number,e:j.last_episode_to_air.episode_number},seasons:S});
+    var le=j.last_episode_to_air,nx=j.next_episode_to_air,sa='';
+    var S=(j.seasons||[]).filter(function(s){return s.season_number>0}).map(function(s){
+      if(s.season_number===le.season_number)sa=s.air_date||'';
+      return{n:s.season_number,c:s.episode_count||0}
+    });
+    cb({
+      ts:Date.now(),
+      last:{s:le.season_number,e:le.episode_number,d:le.air_date||''},
+      nx:nx?{s:nx.season_number,e:nx.episode_number,d:nx.air_date||''}:null,
+      sa:sa,
+      status:j.status||'',
+      seasons:S
+    });
   }
   try{var net=new Lampa.Reguest();net.silent(url,ok,function(){cb(null)})}
   catch(e){fetch(url).then(function(r){return r.json()}).then(ok).catch(function(){cb(null)})}
+}
+
+/* ---------- чи серіал «живий» (виходять / щойно вийшли серії) ---------- */
+function isLive(info){
+  var L=info.last,N=info.nx;
+  /* у календарі є наступна серія цього ж сезону — сезон іде */
+  if(N&&N.s===L.s)return true;
+  if(!L.d)return false;
+  var days=(Date.now()-new Date(L.d).getTime())/864e5;
+  /* сезон/серіал завершився давно — це просто «продовжити перегляд» */
+  if(days>GRACE_DAYS)return false;
+  /* увесь сезон вийшов одним днем (бінж) — теж «продовжити» */
+  if(L.e>1&&info.sa&&info.sa===L.d)return false;
+  /* щойно вийшов фінал тижневого сезону — ще лишаємо як нову серію */
+  return true;
 }
 
 /* ---------- чи дивилась ця серія (як у самій Lampa: хеш + Timeline) ---------- */
@@ -43,7 +69,7 @@ function seen(titles,s,e){
   }
   return false;
 }
-/* нове = вийшло після останньої серії, яку ти починав(ла) дивитись */
+/* є непереглянуті серії після останньої, яку ти починав(ла) дивитись */
 function calc(card,info){
   var titles=[],S=info.seasons.slice().sort(function(a,b){return a.n-b.n}),L=info.last,ws=0,we=0,i,e,n=0,next;
   [card.original_title,card.original_name,card.name,card.title].forEach(function(t){if(t&&titles.indexOf(t)<0)titles.push(t)});
@@ -63,13 +89,19 @@ function calc(card,info){
   var cs=0;S.forEach(function(s){if(s.n===ws)cs=s.c});
   if(ws===L.s||we<cs)next={s:ws,e:we+1};
   else{next={s:L.s,e:1};for(i=0;i<S.length;i++)if(S[i].n>ws){next={s:S[i].n,e:1};break}}
-  return{n:n,next:next,last:L};
+  return{n:n,next:next,last:L,live:isLive(info)};
 }
 
+/* ALL — усе для сторінки (спочатку нові, потім «продовжити»);
+   LIST — тільки «живі» серіали: саме вони йдуть у маркер і повідомлення */
 function recompute(){
-  var c=loadCache(),out=[];
-  try{histTV().forEach(function(card){var i=c[card.id];if(!i)return;var r=calc(card,i);if(r)out.push({card:card,r:r})})}catch(e){}
-  LIST=out;updateUI();return out;
+  var c=loadCache(),live=[],cont=[];
+  try{histTV().forEach(function(card){
+    var i=c[card.id];if(!i)return;
+    var r=calc(card,i);if(!r)return;
+    (r.live?live:cont).push({card:card,r:r});
+  })}catch(e){}
+  ALL=live.concat(cont);LIST=live;updateUI();return ALL;
 }
 
 /* ---------- оновлення з мережі (до 3 запитів одночасно) ---------- */
@@ -140,8 +172,13 @@ function Page(object){
     list.forEach(function(it){
       var card=new Lampa.Card(it.card,{card_category:true});card.create();
       var el=card.render(),v=el.find('.card__view');
-      v.append('<div class="ne-badge">'+(it.r.n===1?T('one'):T('many'))+'</div>');
-      v.append('<div class="ne-ep">S'+it.r.next.s+' E'+it.r.next.e+(it.r.n>1?' +'+(it.r.n-1):'')+'</div>');
+      if(it.r.live){
+        v.append('<div class="ne-badge">'+(it.r.n===1?T('one'):T('many'))+'</div>');
+        v.append('<div class="ne-ep">S'+it.r.next.s+' E'+it.r.next.e+(it.r.n>1?' +'+(it.r.n-1):'')+'</div>');
+      }else{
+        v.append('<div class="ne-badge cont">'+T('cont')+'</div>');
+        v.append('<div class="ne-ep">S'+it.r.next.s+' E'+it.r.next.e+'</div>');
+      }
       el.on('hover:focus',function(e){last=e.target;scroll.update($(e.target),true)});
       el.on('hover:enter',function(){
         Lampa.Activity.push({url:'',component:'full',id:it.card.id,method:'tv',card:it.card,source:it.card.source||'tmdb'});
@@ -181,6 +218,7 @@ var CSS=''
 +'.ne-count{display:none;position:absolute;right:-.2em;top:-.2em;min-width:1.5em;height:1.5em;padding:0 .35em;box-sizing:border-box;border-radius:.75em;background:#ff3d5a;color:#fff;font-size:.8em;font-weight:800;line-height:1.5em;text-align:center;box-shadow:0 0 .8em rgba(255,61,90,.7)}'
 +'.ne-toast{display:none;position:fixed;z-index:99999;white-space:nowrap;padding:.6em 1.1em;border-radius:.7em;background:#ff3d5a;color:#fff;font-size:1.35em;font-weight:800;box-shadow:0 0 1.6em rgba(255,61,90,.85),0 0 0 .1em rgba(255,255,255,.35)}'
 +'.ne-badge{position:absolute;right:.4em;top:.4em;z-index:3;padding:.2em .6em;border-radius:.35em;background:#ff3d5a;color:#fff;font-size:1em;font-weight:800;letter-spacing:.03em;box-shadow:0 0 1em rgba(255,61,90,.6)}'
++'.ne-badge.cont{left:.4em;right:.4em;text-align:center;font-size:.8em;line-height:1.2;background:rgba(40,110,220,.92);box-shadow:0 0 1em rgba(40,110,220,.5)}'
 +'.ne-ep{position:absolute;left:.4em;bottom:.4em;z-index:3;padding:.15em .55em;border-radius:.35em;background:rgba(0,0,0,.7);color:#fff;font-size:1em;font-weight:700}'
 +'.ne-empty{padding:1.2em 1.5em;font-size:1.5em;opacity:.7}';
 
