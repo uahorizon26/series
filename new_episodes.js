@@ -6,9 +6,9 @@ var CK='ne_cache2',TTL=30*60*1000,MAXS=40,GRACE_DAYS=7;
 var BTN=null,LIST=[],ALL=[],NPREV=0,NANN=false,BUSY=false,WAIT=[],TOASTT=null;
 
 var TR={
-  uk:{title:'Нові серії',one:'НОВА СЕРІЯ',many:'НОВІ СЕРІЇ',cont:'ПРОДОВЖИТИ ПЕРЕГЛЯД',fin:'ОСТАННЯ СЕРІЯ СЕЗОНУ',t1:'Вийшла нова серія: ',tn:'Вийшли нові серії у серіалах: ',none:'Нових серій немає',nohist:'В історії ще немає серіалів',check:'Перевіряю серіали…'},
-  ru:{title:'Новые серии',one:'НОВАЯ СЕРИЯ',many:'НОВЫЕ СЕРИИ',cont:'ПРОДОЛЖИТЬ ПРОСМОТР',fin:'ПОСЛЕДНЯЯ СЕРИЯ СЕЗОНА',t1:'Вышла новая серия: ',tn:'Вышли новые серии в сериалах: ',none:'Новых серий нет',nohist:'В истории пока нет сериалов',check:'Проверяю сериалы…'},
-  en:{title:'New episodes',one:'NEW EPISODE',many:'NEW EPISODES',cont:'CONTINUE WATCHING',fin:'SEASON FINALE',t1:'New episode: ',tn:'New episodes in series: ',none:'No new episodes',nohist:'No series in history yet',check:'Checking series…'}
+  uk:{title:'Нові серії',one:'НОВА СЕРІЯ',many:'НОВІ СЕРІЇ',cont:'ПРОДОВЖИТИ',fin:'ОСТАННЯ СЕРІЯ СЕЗОНУ',t1:'Вийшла нова серія: ',tn:'Вийшли нові серії у серіалах: ',none:'Нових серій немає',nohist:'В історії ще немає серіалів',check:'Перевіряю серіали…',next:'Наступна: '},
+  ru:{title:'Новые серии',one:'НОВАЯ СЕРИЯ',many:'НОВЫЕ СЕРИИ',cont:'ПРОДОЛЖИТЬ',fin:'ПОСЛЕДНЯЯ СЕРИЯ СЕЗОНА',t1:'Вышла новая серия: ',tn:'Вышли новые серии в сериалах: ',none:'Новых серий нет',nohist:'В истории пока нет сериалов',check:'Проверяю сериалы…',next:'Следующая: '},
+  en:{title:'New episodes',one:'NEW EPISODE',many:'NEW EPISODES',cont:'CONTINUE',fin:'SEASON FINALE',t1:'New episode: ',tn:'New episodes in series: ',none:'No new episodes',nohist:'No series in history yet',check:'Checking series…',next:'Next: '}
 };
 function lang(){var l='uk';try{l=Lampa.Storage.get('language','uk')||'uk'}catch(e){}return TR[l]?l:(l==='be'?'ru':'en')}
 function T(k){return TR[lang()][k]}
@@ -161,9 +161,42 @@ function openPage(){
 /* Navigator у різних збірках Lampa — або глобальний, або Lampa.Navigator */
 function nav(){return window.Navigator||(window.Lampa&&Lampa.Navigator)||null}
 
+/* ---------- горизонтальна картка серіалу ---------- */
+function esc(t){return $('<div></div>').text(t==null?'':String(t)).html()}
+function img(path,size){
+  if(!path)return '';
+  try{return Lampa.TMDB.image('t/p/'+size+path)}catch(e){return 'https://image.tmdb.org/t/p/'+size+path}
+}
+function rowEl(c,r){
+  var title=c.name||c.title||c.original_name||'',orig=c.original_name||c.original_title||'';
+  var poster=img(c.poster_path,'w185'),back=img(c.backdrop_path,'w780');
+  var year=((c.first_air_date||c.release_date||'')+'').slice(0,4);
+  var genres=(c.genres||[]).map(function(g){return g&&g.name?g.name:''}).filter(Boolean).slice(0,3).join(', ');
+  var rate=parseFloat(c.vote_average||0);
+  var badge=r.live?(r.fin?T('fin'):(r.n===1?T('one'):T('many'))):T('cont');
+  var cls=r.live?(r.fin?'fin':''):'cont';
+  var nxt=T('next')+'S'+r.next.s+' E'+r.next.e+(r.live&&r.n>1?' +'+(r.n-1):'');
+  var meta=[];if(year)meta.push(esc(year));meta.push(esc(nxt));
+  var h='<div class="selector ne-row">'
+    +'<div class="ne-row__bg"'+(back?' style="background-image:url('+back+')"':'')+'></div>'
+    +'<div class="ne-row__poster"'+(poster?' style="background-image:url('+poster+')"':'')+'></div>'
+    +'<div class="ne-row__info">'
+      +'<div class="ne-row__title">'+esc(title)+'</div>'
+      +(orig&&orig!==title?'<div class="ne-row__sub">('+esc(orig)+')</div>':'')
+      +(genres?'<div class="ne-row__sub">'+esc(genres)+'</div>':'')
+      +'<div class="ne-row__meta">'+meta.join(' · ')+'</div>'
+    +'</div>'
+    +'<div class="ne-row__side">'
+      +'<div class="ne-badge '+cls+'">'+esc(badge)+'</div>'
+      +(rate>0?'<div class="ne-row__rate">★ '+rate.toFixed(1)+'</div>':'<div></div>')
+    +'</div>'
+  +'</div>';
+  return $(h);
+}
+
 /* ---------- сторінка «Нові серії» ---------- */
 function Page(object){
-  var scroll=new Lampa.Scroll({mask:true,over:true,step:250}),html=$('<div></div>'),body=$('<div class="category-full"></div>'),last,self=this;
+  var scroll=new Lampa.Scroll({mask:true,over:true,step:250}),html=$('<div></div>'),body=$('<div class="ne-list"></div>'),last,self=this;
   function build(){
     body.empty();
     var list=recompute();
@@ -172,18 +205,10 @@ function Page(object){
       body.append($('<div class="selector ne-empty">'+(tv?T('none'):T('nohist'))+'</div>'));
     }
     list.forEach(function(it){
-      var card=new Lampa.Card(it.card,{card_category:true});card.create();
-      var el=card.render(),v=el.find('.card__view');
-      if(it.r.live){
-        v.append('<div class="ne-badge'+(it.r.fin?' fin':'')+'">'+(it.r.fin?T('fin'):(it.r.n===1?T('one'):T('many')))+'</div>');
-        v.append('<div class="ne-ep">S'+it.r.next.s+' E'+it.r.next.e+(it.r.n>1?' +'+(it.r.n-1):'')+'</div>');
-      }else{
-        v.append('<div class="ne-badge cont">'+T('cont')+'</div>');
-        v.append('<div class="ne-ep">S'+it.r.next.s+' E'+it.r.next.e+'</div>');
-      }
+      var c=it.card,r=it.r,el=rowEl(c,r);
       el.on('hover:focus',function(e){last=e.target;scroll.update($(e.target),true)});
       el.on('hover:enter',function(){
-        Lampa.Activity.push({url:'',component:'full',id:it.card.id,method:'tv',card:it.card,source:it.card.source||'tmdb'});
+        Lampa.Activity.push({url:'',component:'full',id:c.id,method:'tv',card:c,source:c.source||'tmdb'});
       });
       body.append(el);
     });
@@ -219,10 +244,20 @@ var CSS=''
 +'.ne-btn.has svg{color:#ff3d5a;filter:drop-shadow(0 0 .45em rgba(255,61,90,.95))}'
 +'.ne-count{display:none;position:absolute;right:-.2em;top:-.2em;min-width:1.5em;height:1.5em;padding:0 .35em;box-sizing:border-box;border-radius:.75em;background:#ff3d5a;color:#fff;font-size:.8em;font-weight:800;line-height:1.5em;text-align:center;box-shadow:0 0 .8em rgba(255,61,90,.7)}'
 +'.ne-toast{display:none;position:fixed;z-index:99999;white-space:nowrap;padding:.6em 1.1em;border-radius:.7em;background:#ff3d5a;color:#fff;font-size:1.35em;font-weight:800;box-shadow:0 0 1.6em rgba(255,61,90,.85),0 0 0 .1em rgba(255,255,255,.35)}'
-+'.ne-badge{position:absolute;right:.4em;top:.4em;z-index:3;padding:.2em .6em;border-radius:.35em;background:#ff3d5a;color:#fff;font-size:1em;font-weight:800;letter-spacing:.03em;box-shadow:0 0 1em rgba(255,61,90,.6)}'
-+'.ne-badge.fin{left:.4em;right:.4em;text-align:center;font-size:.8em;line-height:1.2}'
-+'.ne-badge.cont{left:.4em;right:.4em;text-align:center;font-size:.8em;line-height:1.2;background:rgba(40,110,220,.92);box-shadow:0 0 1em rgba(40,110,220,.5)}'
-+'.ne-ep{position:absolute;left:.4em;bottom:.4em;z-index:3;padding:.15em .55em;border-radius:.35em;background:rgba(0,0,0,.7);color:#fff;font-size:1em;font-weight:700}'
++'.ne-list{padding:0 1.5em 1em}'
++'.ne-row{position:relative;display:flex;gap:1.1em;align-items:stretch;box-sizing:border-box;padding:.8em;margin:0 0 .8em;border-radius:1em;overflow:hidden;background:#2a2a2e;border:.15em solid transparent}'
++'.ne-row.focus{border-color:#fff}'
++'.ne-row__bg{position:absolute;left:0;top:0;right:0;bottom:0;background-size:cover;background-position:center;opacity:.45}'
++'.ne-row__bg:after{content:"";position:absolute;left:0;top:0;right:0;bottom:0;background:linear-gradient(90deg,rgba(0,0,0,.85),rgba(0,0,0,.45))}'
++'.ne-row__poster{position:relative;z-index:1;flex:none;width:6em;height:9em;border-radius:.6em;background-color:#3a3a40;background-size:cover;background-position:center}'
++'.ne-row__info{position:relative;z-index:1;flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}'
++'.ne-row__title{font-size:1.3em;font-weight:700;line-height:1.2;margin-bottom:.2em}'
++'.ne-row__sub{font-size:.95em;opacity:.7;line-height:1.3}'
++'.ne-row__meta{margin-top:.5em;font-size:1em;opacity:.9}'
++'.ne-row__side{position:relative;z-index:1;flex:none;display:flex;flex-direction:column;align-items:flex-end;justify-content:space-between}'
++'.ne-row__rate{font-size:1.1em;font-weight:700;color:#ffd24d}'
++'.ne-badge{padding:.2em .6em;border-radius:.35em;background:#ff3d5a;color:#fff;font-size:.95em;font-weight:800;letter-spacing:.03em;white-space:nowrap;box-shadow:0 0 1em rgba(255,61,90,.55)}'
++'.ne-badge.cont{background:rgba(40,110,220,.95);box-shadow:0 0 1em rgba(40,110,220,.45)}'
 +'.ne-empty{padding:1.2em 1.5em;font-size:1.5em;opacity:.7}';
 
 function start(){
